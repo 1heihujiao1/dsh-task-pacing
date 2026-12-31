@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-task-pacing
+      name: dsh-task-pacing
+      config: {}
