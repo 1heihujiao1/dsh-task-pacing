@@ -96,6 +96,7 @@ function clip(s, n) { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.
 export function apply(ctx) {
   const dir = dataDirFor()
   mkdirSync(dir, { recursive: true })
+  audit(dir, { status: 'plugin-applied', version: '0.1.0' })
   ctx.effect(() => {
     const off = ctx.on('agent/pre-step', async (payload, next) => {
       const decision = await next()
@@ -161,9 +162,9 @@ export function apply(ctx) {
     return () => { try { off?.() } catch {} }
   }, 'dsh-task-pacing.continuation')
 
-  ctx.effect(() => {
-    const webServer = ctx.get?.('webServer') ?? ctx.webServer
-    if (!webServer || typeof webServer.register !== 'function') return () => {}
+  const registerRoutes = (scope) => {
+    const webServer = scope?.webServer ?? scope?.get?.('webServer') ?? ctx?.webServer ?? ctx?.get?.('webServer')
+    if (!webServer || typeof webServer.register !== 'function') { audit(dir, { status: 'web-server-unavailable' }); return () => {} }
     const prefix = '/task-pacing'
     const send = (res, status, type, body) => { res.statusCode = status; res.setHeader('content-type', type); res.setHeader('cache-control', 'no-store'); res.setHeader('x-content-type-options', 'nosniff'); res.end(body) }
     const json = (res, status, obj) => send(res, status, 'application/json; charset=utf-8', JSON.stringify(obj))
@@ -171,7 +172,10 @@ export function apply(ctx) {
     const guardWrite = req => String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() === 'application/json' && String(req.headers['x-task-pacing'] || '') === '1' && (!req.headers['sec-fetch-site'] || ['same-origin', 'none'].includes(String(req.headers['sec-fetch-site']).toLowerCase()))
     const handler = async (req, res) => {
       try {
-        const u = new URL(req.url || '/', 'http://127.0.0.1'), sub = u.pathname.slice(prefix.length).replace(/\/+$/, '') || '/'
+        const u = new URL(req.url || '/', 'http://127.0.0.1')
+        // Some DSH versions pass the original URL; some strip the registered prefix first.
+        const rawPath = u.pathname, relative = rawPath === prefix ? '/' : rawPath.startsWith(prefix + '/') ? rawPath.slice(prefix.length) : rawPath
+        const sub = relative.replace(/\/+$/, '') || '/'
         if (req.method === 'GET' && sub === '/api/status') { const sid = u.searchParams.get('sessionId') || ''; if (!sid) return json(res, 400, { ok: false, error: 'sessionId is required' }); return json(res, 200, { ok: true, state: getSession(dir, sid) }) }
         if (req.method === 'POST' && (sub === '/api/mode' || sub === '/api/limits')) {
           if (!guardWrite(req)) return json(res, 403, { ok: false, error: 'same-origin JSON with x-task-pacing: 1 required' })
@@ -185,6 +189,10 @@ export function apply(ctx) {
         return json(res, 404, { ok: false, error: 'not found' })
       } catch (e) { return json(res, 500, { ok: false, error: e?.message || String(e) }) }
     }
-    try { const d = webServer.register({ kind: 'prefix', path: prefix, auth: 'required', handler }); return typeof d === 'function' ? d : () => { try { d?.dispose?.() } catch {} } } catch (e) { audit(dir, { status: 'route-register-failed', error: e?.message || String(e) }); return () => {} }
-  }, 'dsh-task-pacing.routes')
+    try { const d = webServer.register({ kind: 'prefix', path: prefix, auth: 'required', handler }); audit(dir, { status: 'route-registered', prefix }); return typeof d === 'function' ? d : () => { try { d?.dispose?.() } catch {} } } catch (e) { audit(dir, { status: 'route-register-failed', error: e?.message || String(e) }); return () => {} }
+  }
+  // webServer is created after plugins at a cold DSH start. Wait for that optional
+  // service instead of probing it once during apply (works on HMR, fails cold boot).
+  if (typeof ctx.inject === 'function') ctx.inject(['webServer'], registerRoutes)
+  else ctx.effect(() => registerRoutes(ctx), 'dsh-task-pacing.routes')
 }

@@ -2,7 +2,7 @@
 
 给 **DeepSeek Harness（DSH）** 用的独立任务推进方式插件。它只控制节奏，不限定任务内容；不依赖 `dsh-memory-prefetch`、`dsh-fish`（大肥鱼）或任何其它第三方插件。
 
-> 状态：v0.1.0 实验版。Host 业务逻辑有自动测试；Client 仅做语法与 DSH 模板对齐检查，尚未在全新 DSH 配置里完成屏幕验收。请先备份或在测试 profile 试用。
+> 状态：v0.1.0 实验版，**UI 尚未通过验收**。在干净的 Win11 VM + 全新 DSH 0.3.0-rc.3 中实装：Host 插件加载、审计、冷启动路由和 API 200 已实证；Client bundle 已进入 `__DSH_BOOT__.entries`，但控件未出现在 composer dock，原因尚在排查。请勿把它当作可用的成品界面。
 
 ## 两种节奏
 
@@ -58,8 +58,9 @@ node --check client.js
 
 ## 已知未验项
 
-- 未在全新机器／全新 DSH profile 上实装；Host API 形状来自 DSH 0.3.0-rc.3 的运行时契约与现有插件用法。
-- 前端是标准模块加载格式，尚未由真实浏览器点按验收。
+- 已在 Win11-Work 干净快照中安装全新 DSH 0.3.0-rc.3；Host 代码执行、API 返回默认 `stopped / 32条 / 120分钟` 已验证。
+- 已修复冷启动时 `webServer` 尚未出现导致路由不注册的问题，改为 `ctx.inject(['webServer'], ...)`；该修复来自 VM 实测，不只是单元测试。
+- **未解决**：Client bundle 被 DSH 列入启动模块图，但页面没有渲染控件；所以还不能宣称独立插件已经可用、可分发成品或完成浏览器验收。
 - 优先级的准确表述是“prepend 最外层 + 运行时收尾裁决”，不是“高于一切”。
 
 ## License
