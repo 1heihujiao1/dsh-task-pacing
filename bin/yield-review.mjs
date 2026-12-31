@@ -2,12 +2,12 @@
 /** One-shot agent yield. Usage: node yield-review.mjs <sessionId> "<reason>" */
 import { mkdirSync, writeFileSync, appendFileSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { dataDirFor, getSession } from '../index.js'
+import { dataDirFor, getSession, GLOBAL_SESSION } from '../index.js'
 
 const [sessionId, ...rest] = process.argv.slice(2)
 if (!sessionId) { console.error('usage: node yield-review.mjs <sessionId> "reason"'); process.exit(2) }
 const reason = rest.join(' ').trim() || '当前阶段完成，交给用户审核'
-const dir = dataDirFor(), s = getSession(dir, sessionId)
+const dir = dataDirFor(), s = getSession(dir, GLOBAL_SESSION)
 if (s.mode !== 'continue' || s.closed || s.episode?.exhausted) {
   console.error('当前会话没有处于可续步的连续长任务状态，无需交审让行。'); process.exit(1)
 }

@@ -14,6 +14,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const name = 'dsh-task-pacing'
+/** One visible control in Settings applies to every conversation in this DSH installation. */
+export const GLOBAL_SESSION = '__task_pacing__'
 export const DEFAULTS = { maxItems: 32, maxMinutes: 120, maxItemsLimit: 999, maxMinutesLimit: 1440 }
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 export const YIELD_BIN = path.join(HERE, 'bin', 'yield-review.mjs')
@@ -107,12 +109,12 @@ export function apply(ctx) {
         if (decision.messages.some(m => m?.source?.taskPacingHumanId === human.id)) return decision
         const sid = String(payload?.agent?.session?.header?.id ?? payload?.agent?.session?.id ?? payload?.agent?.id ?? '')
         if (!sid) return decision
-        let s = getSession(dir, sid)
+        let s = getSession(dir, GLOBAL_SESSION)
         const messages = [...decision.messages], at = messages.indexOf(human)
         if (at < 0) return decision
         if (s.mode === 'continue') {
           const atIso = new Date().toISOString()
-          s = updateSession(dir, sid, x => { x.episode = { count: 0, exhausted: false, startedAt: atIso }; if (x.mode === 'continue') x.closed = null })
+          s = updateSession(dir, GLOBAL_SESSION, x => { x.episode = { count: 0, exhausted: false, startedAt: atIso }; if (x.mode === 'continue') x.closed = null })
           audit(dir, { status: 'episode-started', sessionId: sid, turn: payload.turn, humanId: human.id, limits: s.limits })
           return { ...decision, messages: [...decision.messages, { id: randomUUID(), role: 'user', source: { kind: 'plugin:task-pacing', form: 'budget-notice', taskPacingHumanId: human.id }, content: [{ type: 'text', text: `[任务推进方式｜插件提示]\n本轮连续长任务额度：最多 ${s.limits.maxItems} 条、最长 ${s.limits.maxMinutes} 分钟。到任一上限就做完当前这条后停下，不再自动续步。` }] }] }
         }
@@ -137,7 +139,7 @@ export function apply(ctx) {
           const req = JSON.parse(readFileSync(yieldFile(dir), 'utf8')), age = Date.now() - Date.parse(req?.requestedAt || '')
           if (req?.sessionId === sid && Number.isFinite(age) && age >= -5000 && age <= 10 * 60 * 1000) { try { unlinkSync(yieldFile(dir)) } catch {}; yieldReq = req }
         } catch {}
-        let s = getSession(dir, sid)
+        let s = getSession(dir, GLOBAL_SESSION)
         if (s.mode !== 'continue' || s.closed) {
           if (yieldReq) audit(dir, { status: 'agent-yielded-for-review', sessionId: sid, turn: payload?.turn, visibleMode: s.mode, reason: clip(yieldReq.reason, 160) })
           return
@@ -149,7 +151,7 @@ export function apply(ctx) {
         const completed = (Number(s.episode.count) || 0) + 1, elapsed = Math.max(0, now - started)
         const maxItems = s.limits.maxItems, maxMs = s.limits.maxMinutes * 60000
         let reason = elapsed >= maxMs ? `time-limit-${s.limits.maxMinutes}m` : completed >= maxItems ? `item-limit-${maxItems}` : null
-        s = updateSession(dir, sid, x => { x.episode.count = completed; x.episode.exhausted = Boolean(reason); if (reason) { x.episode.stoppedAt = nowIso; x.episode.stopReason = reason } })
+        s = updateSession(dir, GLOBAL_SESSION, x => { x.episode.count = completed; x.episode.exhausted = Boolean(reason); if (reason) { x.episode.stoppedAt = nowIso; x.episode.stopReason = reason } })
         if (reason) { audit(dir, { status: 'episode-limit-reached', sessionId: sid, turn: payload?.turn, reason, completed, elapsedMs: elapsed, visibleMode: s.mode }); return }
         if (yieldReq) { audit(dir, { status: 'agent-yielded-for-review', sessionId: sid, turn: payload?.turn, visibleMode: s.mode, completed, elapsedMs: elapsed, reason: clip(yieldReq.reason, 160) }); return }
         if (typeof payload.agent?.steer !== 'function') { audit(dir, { status: 'steer-api-missing', sessionId: sid, turn: payload?.turn }); return }
@@ -176,13 +178,13 @@ export function apply(ctx) {
         // Some DSH versions pass the original URL; some strip the registered prefix first.
         const rawPath = u.pathname, relative = rawPath === prefix ? '/' : rawPath.startsWith(prefix + '/') ? rawPath.slice(prefix.length) : rawPath
         const sub = relative.replace(/\/+$/, '') || '/'
-        if (req.method === 'GET' && sub === '/api/status') { const sid = u.searchParams.get('sessionId') || ''; if (!sid) return json(res, 400, { ok: false, error: 'sessionId is required' }); return json(res, 200, { ok: true, state: getSession(dir, sid) }) }
+        if (req.method === 'GET' && sub === '/api/status') return json(res, 200, { ok: true, state: getSession(dir, GLOBAL_SESSION) })
         if (req.method === 'POST' && (sub === '/api/mode' || sub === '/api/limits')) {
           if (!guardWrite(req)) return json(res, 403, { ok: false, error: 'same-origin JSON with x-task-pacing: 1 required' })
           let body; try { body = await readBody(req) } catch (e) { return json(res, 400, { ok: false, error: e.message }) }
           try {
-            const state = sub === '/api/mode' ? setMode(dir, body?.sessionId, body?.mode) : setLimits(dir, body?.sessionId, body)
-            audit(dir, { status: sub === '/api/mode' ? 'mode-changed-from-ui' : 'limits-changed-from-ui', sessionId: body.sessionId, mode: state.mode, limits: state.limits })
+            const state = sub === '/api/mode' ? setMode(dir, GLOBAL_SESSION, body?.mode) : setLimits(dir, GLOBAL_SESSION, body)
+            audit(dir, { status: sub === '/api/mode' ? 'mode-changed-from-ui' : 'limits-changed-from-ui', scope: 'installation', mode: state.mode, limits: state.limits })
             return json(res, 200, { ok: true, state })
           } catch (e) { return json(res, 400, { ok: false, error: e?.message || String(e) }) }
         }

@@ -2,15 +2,13 @@
 
 给 **DeepSeek Harness（DSH）** 用的独立任务推进方式插件。它只控制节奏，不限定任务内容；不依赖 `dsh-memory-prefetch`、`dsh-fish`（大肥鱼）或任何其它第三方插件。
 
-> 状态：v0.1.0 实验版，**UI 尚未通过验收**。在干净的 Win11 VM + 全新 DSH 0.3.0-rc.3 中实装：Host 插件加载、审计、冷启动路由和 API 200 已实证；Client bundle 已进入 `__DSH_BOOT__.entries`，但控件未出现在 composer dock，原因尚在排查。请勿把它当作可用的成品界面。
+> 状态：v0.1.0，已在干净 Win11 VM + 全新 DSH 0.3.0-rc.3 中实装验收。设置侧边栏出现「任务推进方式」，真实点击可从琥珀色「逐步停下待审」切到绿色「连续长任务 · 自动续步」，再切回待审；Host API 同步持久化。连续续步、额度到点与让行的运行时调用由 Host 自动测试覆盖；VM 没登录模型账号，所以没有在 VM 里跑真实模型长任务。
 
 ## 两种节奏
 
-在 DSH 会话输入区下方的 `conversation.composer.dock` 会出现一条小控件：
+打开 **Settings（设置）**，左侧导航会出现独立的一项 **「任务推进方式」**（与 General、Models、Agent presets 并列，不依赖大肥鱼）。点开进入完整设置页：
 
-**`● 任务推进方式：逐步停下待审 / 连续长任务 · 自动续步`**
-
-点左侧状态胶囊展开操作区，也可以直接点右侧“修改上限”。
+页面顶部显示当前状态色点、本轮已用／总条数与分钟上限，下面直接给出模式按钮、条数和时长输入框、保存上限按钮。设置对当前本机 DSH 的所有会话生效。
 
 - **逐步停下待审**（默认）：每条真实用户／定时消息到来时，注入一次“本轮只推进一个自包含阶段”的约束。无论用户口头怎么说继续，都做完当前阶段就交回审核。它是模型行为约束，不是对工具或 QQ 的硬拦截。
 - **连续长任务**：当模型准备收尾时，Host 监听 `agent/turn-stopping` 并调用 `agent.steer(...)` 把下一步送回同一轮。普通阶段汇报不会关闭这一轮。
@@ -42,7 +40,7 @@ node --check client.js
 
 默认在用户主目录的 `.dsh-task-pacing/`：
 
-- `state.json`：按 `sessionId` 分开存模式、条数／分钟上限、本轮计数、是否到上限；
+- `state.json`：保存整机可见的模式、条数／分钟上限、本轮计数、是否到上限；内部审计仍记触发它的真实 session id；
 - `audit.jsonl`：只追加的审计（阶段开始、续步、交审让行、到点、界面改模式／改上限）；
 - `review-yield.json`：一次性交审请求，收尾时消费删除。
 
@@ -50,17 +48,17 @@ node --check client.js
 
 ## 文件
 
-- `index.js`：Host 插件、按会话状态、pre-step 约束、turn-stopping 续步、HTTP 鉴权接口；
-- `client.js`：DSH Web Client 模块，React 控件注册到 `conversation.composer.dock`，只调用同源 `/task-pacing/api/*`；
+- `index.js`：Host 插件、安装级状态、pre-step 约束、turn-stopping 续步、HTTP 鉴权接口；冷启动通过 `ctx.inject(['webServer'], …)` 等服务就绪后注册路由；
+- `client.js`：DSH Web Client 模块，React 页面注册到 `settings.section`，只调用同源 `/task-pacing/api/*`；
 - `bin/yield-review.mjs`：一次性交审让行；
 - `cordis.patch.yml`、`locale/*.json`、`icon.svg`：DSH bundle 接入和显示元数据；
 - `tests/pacing.test.mjs`：额度、重置、时间到点、让行、校验、`prepend` 断言。
 
-## 已知未验项
+## 验证范围
 
-- 已在 Win11-Work 干净快照中安装全新 DSH 0.3.0-rc.3；Host 代码执行、API 返回默认 `stopped / 32条 / 120分钟` 已验证。
-- 已修复冷启动时 `webServer` 尚未出现导致路由不注册的问题，改为 `ctx.inject(['webServer'], ...)`；该修复来自 VM 实测，不只是单元测试。
-- **未解决**：Client bundle 被 DSH 列入启动模块图，但页面没有渲染控件；所以还不能宣称独立插件已经可用、可分发成品或完成浏览器验收。
+- 在 Win11-Work 干净快照中安装全新 DSH 0.3.0-rc.3（VM 的 `.dsh-task-pacing/audit.jsonl` 实证 Host 加载、API 200）；最初 composer dock 方案未渲染，改为 Settings 侧边栏页面后真实屏幕验收通过。
+- `tests/pacing.test.mjs` 的 5 项测试覆盖默认待审、只注入一次、条数停止、时间停止、一次性交审、额度校验、路由和 `prepend:true`；VM 内也用其自带 Node 运行通过。
+- 未在 VM 中绑定模型账号，因此未做真实模型自动长任务或 QQ 入站干扰测试；本地已安装插件的运行时续步与让行是另一套已实测环境，不冒充本包的验收。
 - 优先级的准确表述是“prepend 最外层 + 运行时收尾裁决”，不是“高于一切”。
 
 ## License
